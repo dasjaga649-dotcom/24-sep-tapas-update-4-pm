@@ -459,7 +459,11 @@ export const renderItinerary = (itineraryData: any, isMobile: boolean, chatMessa
   const mainHtml = `
     <div class="itinerary-tabs-container" id="${uid}">
       <div class="tabs-header">
-        ${tabsHtml}
+        <div class="tabs-list">${tabsHtml}</div>
+        <button class="pdf-download-btn" id="${uid}-pdf-btn" title="Download itinerary PDF" aria-label="Download itinerary PDF">
+          <i class="fas fa-file-download"></i>
+          <span class="hidden sm:inline">Download PDF</span>
+        </button>
       </div>
       <div class="tabs-content">
         ${pagesHtml}
@@ -508,5 +512,194 @@ export const renderItinerary = (itineraryData: any, isMobile: boolean, chatMessa
     });
   };
   setupSummaryToggles();
+
+  // PDF generation (using jsPDF via CDN)
+  const loadJsPDF = (): Promise<any> => new Promise((resolve, reject) => {
+    const w = window as any;
+    if (w.jspdf && w.jspdf.jsPDF) return resolve(w.jspdf.jsPDF);
+    const s = document.createElement('script');
+    s.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
+    s.async = true;
+    s.onload = () => resolve((window as any).jspdf.jsPDF);
+    s.onerror = () => reject(new Error('Failed to load jsPDF'));
+    document.head.appendChild(s);
+  });
+
+  const toDataURL = (url: string): Promise<string> => new Promise((resolve) => {
+    try {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        try {
+          const c = document.createElement('canvas');
+          const maxW = 240; const ratio = Math.min(1, maxW / img.width);
+          c.width = Math.max(1, Math.floor(img.width * ratio));
+          c.height = Math.max(1, Math.floor(img.height * ratio));
+          const ctx = c.getContext('2d');
+          if (ctx) ctx.drawImage(img, 0, 0, c.width, c.height);
+          resolve(c.toDataURL('image/jpeg', 0.85));
+        } catch { resolve(''); }
+      };
+      img.onerror = () => resolve('');
+      img.src = url;
+    } catch { resolve(''); }
+  });
+
+  const addTextBlock = (doc: any, text: string, x: number, y: number, maxWidth: number, lineHeight = 16) => {
+    const lines = doc.splitTextToSize(text, maxWidth);
+    lines.forEach((line: string) => { doc.text(line, x, y); y += lineHeight; });
+    return y;
+  };
+
+  const addHeading = (doc: any, text: string, x: number, y: number, size = 16) => {
+    doc.setFontSize(size); doc.setFont(undefined, 'bold'); doc.text(text, x, y); doc.setFontSize(11); doc.setFont(undefined, 'normal');
+    return y + 10;
+  };
+
+  const ensureSpace = (doc: any, y: number, margin: number) => {
+    const pageH = doc.internal.pageSize.getHeight();
+    if (y > pageH - margin) { doc.addPage(); return margin; }
+    return y;
+  };
+
+  const genPdf = async () => {
+    try {
+      const jsPDF = await loadJsPDF();
+      const doc = new jsPDF('p', 'pt', 'a4');
+      const margin = 40; let y = margin; const maxWidth = doc.internal.pageSize.getWidth() - margin * 2;
+
+      // Overview
+      y = addHeading(doc, 'Overview', margin, y, 18);
+      const ov = itineraryData?.overview || {};
+      if (ov.title) { y = addHeading(doc, String(ov.title), margin, y, 14); }
+      if (ov.summary) { y = addTextBlock(doc, String(ov.summary), margin, y, maxWidth); y += 6; }
+      const stats = ov.stats || {};
+      const statParts: string[] = [];
+      if (stats.durationInDays) statParts.push(`${stats.durationInDays} Days`);
+      if (stats.placesVisited) statParts.push(`${stats.placesVisited} Places Visited`);
+      if (stats.checkInDate) statParts.push(`Check-in: ${formatDate(stats.checkInDate)}`);
+      if (stats.checkOutDate) statParts.push(`Check-out: ${formatDate(stats.checkOutDate)}`);
+      if (statParts.length) { y = addTextBlock(doc, statParts.join('  |  '), margin, y, maxWidth); y += 6; }
+
+      // Quick Daily Summary (no activities list here)
+      const dp = Array.isArray(itineraryData?.dailyPlan) ? itineraryData.dailyPlan : [];
+      if (dp.length) {
+        y = addHeading(doc, 'Quick Daily Summary', margin, y, 14);
+        dp.forEach((day: any, idx: number) => {
+          y = ensureSpace(doc, y, margin);
+          const count = (day?.activities || []).length;
+          y = addTextBlock(doc, `Day ${safeText(day?.day)}: ${safeText(day?.title)} — ${count} activities`, margin, y, maxWidth);
+        });
+        y += 6;
+      }
+
+      // Daily Plan with activities and photos
+      if (dp.length) {
+        y = addHeading(doc, 'Daily Plan', margin, y, 18);
+        for (const day of dp) {
+          y = ensureSpace(doc, y, margin);
+          y = addHeading(doc, `Day ${safeText(day?.day)}: ${safeText(day?.title)}`, margin, y, 14);
+          for (const act of (day?.activities || [])) {
+            y = ensureSpace(doc, y, margin);
+            const left = margin; const imgW = 80; const imgH = 60; let usedLeft = left;
+            const imgUrl = (act?.imageLinks && act.imageLinks[0]) || (act?.imagelinks && act.imagelinks[0]) || '';
+            if (imgUrl) {
+              const dataUrl = await toDataURL(imgUrl);
+              if (dataUrl) { doc.addImage(dataUrl, 'JPEG', left, y - 4, imgW, imgH); usedLeft = left + imgW + 10; }
+            }
+            const name = safeText(act?.name);
+            const desc = safeText(act?.description);
+            doc.setFont(undefined, 'bold'); y = addTextBlock(doc, name, usedLeft, y + 10, maxWidth - (usedLeft - margin));
+            doc.setFont(undefined, 'normal'); y = addTextBlock(doc, desc, usedLeft, y, maxWidth - (usedLeft - margin));
+            y += 8;
+          }
+        }
+      }
+
+      // Explore More
+      const em = Array.isArray(itineraryData?.exploreMore) ? itineraryData.exploreMore : [];
+      if (em.length) {
+        y = addHeading(doc, 'Explore More', margin, y, 18);
+        for (const item of em) {
+          y = ensureSpace(doc, y, margin);
+          const imgUrl = (item?.imageLinks && item.imageLinks[0]) || (item?.imagelinks && item.imagelinks[0]) || '';
+          if (imgUrl) {
+            const dataUrl = await toDataURL(imgUrl);
+            if (dataUrl) { doc.addImage(dataUrl, 'JPEG', margin, y, 120, 80); }
+          }
+          const name = safeText(item?.name); const desc = safeText(item?.description || item?.overview);
+          const startX = imgUrl ? margin + 130 : margin; y = addTextBlock(doc, name, startX, y + 12, maxWidth - (startX - margin));
+          y = addTextBlock(doc, desc, startX, y, maxWidth - (startX - margin)); y += 6;
+        }
+      }
+
+      // Hotels
+      const hotels = itineraryData?.hotelRecommendations || {};
+      const cheapest = hotels?.cheapest || []; const highest = hotels?.highestRated || [];
+      if (cheapest.length || highest.length) {
+        y = addHeading(doc, 'Hotels', margin, y, 18);
+        y = addHeading(doc, 'Hotel Recommendations', margin, y, 14);
+        if (cheapest.length) {
+          y = addHeading(doc, 'Cheapest Options', margin, y, 12);
+          for (const h of cheapest) {
+            y = ensureSpace(doc, y, margin);
+            const imgUrl = (h?.imageLinks && h.imageLinks[0]) || (h?.imagelinks && h.imagelinks[0]) || '';
+            if (imgUrl) { const dataUrl = await toDataURL(imgUrl); if (dataUrl) doc.addImage(dataUrl, 'JPEG', margin, y, 120, 80); }
+            const name = safeText(h?.name); const details = `${safeText(h?.rating) ? 'Rating: ' + safeText(h?.rating) + '  ' : ''}${safeText(h?.price) ? 'Price: ₹' + safeText(h?.price) : ''}`;
+            const startX = imgUrl ? margin + 130 : margin; y = addTextBlock(doc, name, startX, y + 12, maxWidth - (startX - margin));
+            y = addTextBlock(doc, details, startX, y, maxWidth - (startX - margin)); y += 6;
+          }
+        }
+        if (highest.length) {
+          y = addHeading(doc, 'Highest Rated', margin, y, 12);
+          for (const h of highest) {
+            y = ensureSpace(doc, y, margin);
+            const imgUrl = (h?.imageLinks && h.imageLinks[0]) || (h?.imagelinks && h.imagelinks[0]) || '';
+            if (imgUrl) { const dataUrl = await toDataURL(imgUrl); if (dataUrl) doc.addImage(dataUrl, 'JPEG', margin, y, 120, 80); }
+            const name = safeText(h?.name); const details = `${safeText(h?.rating) ? 'Rating: ' + safeText(h?.rating) + '  ' : ''}${safeText(h?.price) ? 'Price: ₹' + safeText(h?.price) : ''}`;
+            const startX = imgUrl ? margin + 130 : margin; y = addTextBlock(doc, name, startX, y + 12, maxWidth - (startX - margin));
+            y = addTextBlock(doc, details, startX, y, maxWidth - (startX - margin)); y += 6;
+          }
+        }
+      }
+
+      // Flights
+      const flights = itineraryData?.flightSuggestions || {};
+      const cheapestF = flights?.cheapest || []; const shortest = flights?.shortestDuration || [];
+      if ((cheapestF && cheapestF.length) || (shortest && shortest.length)) {
+        y = addHeading(doc, 'Flights', margin, y, 18);
+        y = addHeading(doc, 'Flight Suggestions', margin, y, 14);
+        if (cheapestF.length) {
+          y = addHeading(doc, 'Cheapest', margin, y, 12);
+          for (const f of cheapestF) {
+            y = ensureSpace(doc, y, margin);
+            const logo = f?.airline_logo || f?.carrier_logo || '';
+            if (logo) { const dataUrl = await toDataURL(logo); if (dataUrl) doc.addImage(dataUrl, 'JPEG', margin, y, 40, 40); }
+            const startX = logo ? margin + 50 : margin;
+            const line = `${safeText(f?.airline || f?.carrier_name || f?.carrier || '')}  ${safeText(f?.from || f?.departureairportcode || '')}→${safeText(f?.to || f?.arrivalairportcode || '')}  ${safeText(f?.price || '')}`;
+            y = addTextBlock(doc, line, startX, y + 14, maxWidth - (startX - margin)); y += 4;
+          }
+        }
+        if (shortest.length) {
+          y = addHeading(doc, 'Shortest Duration', margin, y, 12);
+          for (const f of shortest) {
+            y = ensureSpace(doc, y, margin);
+            const logo = f?.airline_logo || f?.carrier_logo || '';
+            if (logo) { const dataUrl = await toDataURL(logo); if (dataUrl) doc.addImage(dataUrl, 'JPEG', margin, y, 40, 40); }
+            const startX = logo ? margin + 50 : margin;
+            const line = `${safeText(f?.airline || f?.carrier_name || f?.carrier || '')}  ${safeText(f?.from || f?.departureairportcode || '')}→${safeText(f?.to || f?.arrivalairportcode || '')}  ${safeText(f?.price || '')}`;
+            y = addTextBlock(doc, line, startX, y + 14, maxWidth - (startX - margin)); y += 4;
+          }
+        }
+      }
+
+      doc.save('itinerary.pdf');
+    } catch (e) {
+      console.error('PDF generation failed', e);
+    }
+  };
+
+  const pdfBtn = bubble.querySelector(`#${uid}-pdf-btn`);
+  pdfBtn?.addEventListener('click', genPdf);
 
 };
