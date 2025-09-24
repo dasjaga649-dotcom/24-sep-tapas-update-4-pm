@@ -707,7 +707,15 @@ export const renderItinerary = (itineraryData: any, isMobile: boolean, chatMessa
           const from = clean(f?.from || f?.departureairportcode || '');
           const to = clean(f?.to || f?.arrivalairportcode || '');
           const price = f?.price != null ? formatINR(f?.price) : clean(f?.amount || '');
-          return `${airline}   ${from} → ${to}   ${price}`;
+          const dep = new Date(f?.departuredatetime || f?.departureDateTime || f?.departure_time || f?.departure);
+          const arr = new Date(f?.arrivaldatetime || f?.arrivalDateTime || f?.arrival_time || f?.arrival);
+          const t = (d: Date) => isNaN(d.getTime()) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+          const depT = t(dep); const arrT = t(arr);
+          let dur = '';
+          const minutes = parseFloat(String(f?.totalduration || f?.totalDuration || f?.duration || ''));
+          if (!isNaN(minutes)) { const h = Math.floor(minutes/60); const m = Math.round(minutes%60); dur = `${h}h ${m}m`; }
+          const timeSeg = depT && arrT ? `${depT}–${arrT}${dur?`  (${dur})`:''}` : (dur || '');
+          return `${airline}   ${from} → ${to}   ${timeSeg}   ${price}`;
         };
         if (cheapestF.length) {
           y = addHeading(doc, 'Cheapest', margin, y, 13);
