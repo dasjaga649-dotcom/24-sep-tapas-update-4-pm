@@ -35,7 +35,7 @@ const getCardHtml = (attraction: any) => {
       </div>
       <div class="travel-card-overlay">
         <div class="travel-card-details text-gray-200">
-          <p class="text-sm line-clamp-3">${attraction?.description || 'No description available.'}</p>
+          <p class="text-sm">${attraction?.description || 'No description available.'}</p>
           ${attraction?.link ? (() => {
             const raw = String(attraction.link || '').trim();
             const hasProtocol = /^https?:\/\//i.test(raw);
