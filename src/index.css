@@ -913,7 +913,8 @@ input[type="range"]::-webkit-slider-thumb {
 
 .tabs-header {
   display: flex;
-  justify-content: space-around;
+  justify-content: space-between;
+  align-items: center;
   padding-bottom: 1rem;
   border-bottom: 2px solid #e5e7eb;
   margin-bottom: 1rem;
@@ -926,6 +927,27 @@ input[type="range"]::-webkit-slider-thumb {
 .tabs-header::-webkit-scrollbar {
   display: none;
 }
+
+.tabs-header .tabs-list {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.pdf-download-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  background: #2563eb;
+  color: #ffffff;
+  border: none;
+  border-radius: 0.5rem;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+  cursor: pointer;
+}
+
+.pdf-download-btn:hover { background: #1d4ed8; }
+.pdf-download-btn:active { background: #1e40af; }
 
 .tab-button {
   background: none;
